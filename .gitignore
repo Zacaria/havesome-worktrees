@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-ssr/
+.slidev/
+*.log
+.DS_Store
