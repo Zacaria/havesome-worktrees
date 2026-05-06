@@ -13,166 +13,224 @@ css: unocss
 
 # Git Worktrees with AI Agents and Codex
 
-Run more work in parallel. Keep branches isolated. Review changes with less noise.
+How we keep agent work isolated, reviewable, and easy to clean up.
 
 <div class="mt-12 text-sm opacity-70">
-For teams using Codex, local agents, and GitHub-based delivery
+20-minute team intro: what to know, what changes, how to start
 </div>
 
 ---
-layout: two-cols
----
 
-# Why this matters
+# The problem we are solving
 
-AI agents are useful, but they are messy when several tasks share one checkout.
+AI agents are fast enough that our old "one local checkout" habit becomes the bottleneck.
 
-- Branch switches interrupt running work
-- Test artifacts and generated files collide
-- One agent can overwrite another agent's edits
-- Review context gets blurry
-- "What changed?" becomes harder to answer
+- Two tasks can need different branches at the same time
+- Agents produce real filesystem changes, not just suggestions
+- Build output, generated files, and test state collide
+- A branch switch can invalidate the context an agent was using
+- Review gets harder when unrelated work shares one folder
 
-::right::
-
-```mermaid
-flowchart TD
-  A["One checkout"] --> B["Agent task A"]
-  A --> C["Agent task B"]
-  A --> D["Human edits"]
-  B --> E["Same files"]
-  C --> E
-  D --> E
-  E --> F["Conflicts, noise, lost context"]
-```
+The fix is not more discipline inside one checkout. The fix is more isolation.
 
 ---
 
-# The core idea
+# The one-sentence model
 
-A git worktree is a second working directory for the same repository.
-
-Each worktree has:
-
-- Its own checked-out branch
-- Its own working tree files
-- Its own test/build artifacts
-- Shared git object storage under the hood
-
-The result: one repo, many isolated workspaces.
-
----
-layout: center
----
-
-# One branch, one folder, one agent
+A git worktree is another working folder for the same repository.
 
 ```mermaid
 flowchart LR
-  R["Repository"] --> W1["../repo-feature-a<br/>branch: feature-a<br/>agent: Codex"]
-  R --> W2["../repo-bugfix-b<br/>branch: bugfix-b<br/>agent: Codex"]
-  R --> W3["../repo-review-c<br/>branch: review-c<br/>human review"]
+  R["Same git repository"] --> A["../app-auth-fix<br/>branch: auth-fix"]
+  R --> B["../app-cache-investigation<br/>branch: cache-investigation"]
+  R --> C["../app-pr-123-review<br/>branch: pr-123-review"]
 ```
 
----
-
-# What changes in the way we work
-
-Before:
-
-- One checkout is the center of all work
-- Branch switching is normal
-- Agent sessions compete for the same filesystem
-- Cleanup is manual and error-prone
-
-After:
-
-- The worktree is the unit of work
-- Each task gets its own folder
-- Agents run in isolated repo roots
-- Cleanup is part of the lifecycle
+One repository. Multiple folders. One branch per folder.
 
 ---
 
-# The agent workflow
+# Why it fits AI agents
+
+Agents need a stable local world.
+
+- They read files and infer patterns
+- They run commands and interpret output
+- They edit several files in sequence
+- They may keep working while you review something else
+
+When the folder changes underneath them, their assumptions rot.
+
+Worktrees give each agent a stable folder.
+
+---
+
+# What changes for us
+
+Before worktrees:
+
+- "My repo" is one folder
+- Switching branches is normal
+- Every task shares dependencies and build output
+- Parallel agent work feels risky
+
+After worktrees:
+
+- "My task" is one folder
+- Branch switching becomes rare
+- Each agent owns one isolated workspace
+- Cleanup is explicit
+
+---
+
+# The new default
+
+```text
+one task
+one branch
+one worktree
+one agent session
+```
+
+This is the mental shift.
+
+The worktree becomes the unit of work, not the branch name alone.
+
+---
+
+# Basic lifecycle
 
 ```mermaid
 sequenceDiagram
   participant H as Human
   participant W as Worktree
-  participant A as Agent
+  participant A as Codex
   participant G as GitHub
 
-  H->>W: Create worktree for task
-  H->>A: Start Codex in that folder
-  A->>W: Edit, test, inspect
-  A->>G: Push branch / open PR
-  H->>W: Review local diff
-  H->>W: Remove worktree when merged
+  H->>W: Create isolated folder
+  H->>A: Start agent inside it
+  A->>W: Edit, test, commit
+  A->>G: Push branch / PR
+  H->>W: Review exact diff
+  H->>W: Remove folder when done
 ```
+
+The lifecycle is boring on purpose.
 
 ---
 
-# How to start
+# Start with the wrappers
 
-Create a worktree:
+Create:
 
 ```bash
-codex-wt-add /path/to/new-worktree [ref]
+codex-wt-add ../project-task-name [ref]
 ```
 
-Then:
+Enter:
 
 ```bash
-cd /path/to/new-worktree
+cd ../project-task-name
+```
+
+Remove:
+
+```bash
+codex-wt-rm ../project-task-name
+```
+
+Prefer these wrappers over raw `git worktree` commands for Codex-managed worktrees.
+
+---
+
+# First commands inside a worktree
+
+```bash
 code-review-graph build --repo "$PWD"
 code-review-graph daemon add "$PWD" --alias "$(basename "$PWD")"
 codex
 ```
 
-Remove it when done:
+Rules:
+
+- Run these from the worktree root
+- Build a separate index for each worktree
+- Register the worktree itself, not the parent folder
+
+---
+
+# Branch switches are now exceptional
+
+If you switch branches inside a worktree:
 
 ```bash
-codex-wt-rm /path/to/new-worktree
+code-review-graph build --repo "$PWD"
 ```
+
+But the better habit is simpler:
+
+- New task means new worktree
+- Different branch means different folder
+- Finished task means remove the worktree
 
 ---
 
-# Naming convention
+# Naming matters
 
-Use names that make ownership obvious.
+Good worktree names make ownership obvious:
 
 ```text
-../project-auth-timeout
-../project-cache-reload
-../project-pr-123-review
-../project-docs-worktrees
+../api-cache-refresh
+../api-pr-842-review
+../web-login-timeout
+../docs-worktrees-talk
 ```
 
-Good names include:
+Weak names create confusion:
 
-- The project
-- The task
-- The issue or PR number when relevant
+```text
+../tmp
+../agent1
+../test
+../new-branch
+```
 
-Avoid generic folders like `tmp`, `agent1`, or `test`.
-
----
-
-# Rules that prevent pain
-
-- Treat every worktree as its own repo root
-- Start Codex from inside the worktree
-- Build a separate `code-review-graph` index per worktree
-- Register only the active worktree, not a parent folder
-- Rebuild the index after switching branches inside a worktree
-- Remove worktrees after merge or abandonment
+Name the folder for the task, not for the tool.
 
 ---
 
-# Reviewing work
+# What agents can do safely now
 
-Run review commands from the current worktree:
+With one worktree per task, agents can:
+
+- Run tests without blocking another branch
+- Generate files without polluting your main checkout
+- Keep a long investigation open
+- Fix CI while another agent builds a feature
+- Review a PR in a disposable folder
+
+This makes parallelism practical instead of performative.
+
+---
+
+# What still needs human judgment
+
+Worktrees isolate files. They do not remove coordination.
+
+Be careful when tasks touch:
+
+- The same modules
+- Migrations or persistent data
+- Shared config
+- Public API contracts
+- Generated schemas
+- Release-critical code
+
+Isolation prevents accidental collisions. It does not resolve product or architecture conflicts.
+
+---
+
+# Review from the worktree root
 
 ```bash
 git status --short --branch
@@ -180,99 +238,89 @@ git diff --stat origin/main...HEAD
 code-review-graph detect-changes --repo "$PWD" --base origin/main
 ```
 
-This keeps findings tied to the exact branch and filesystem the agent touched.
+Review questions:
 
----
-layout: two-cols
----
-
-# Parallel work pattern
-
-Use separate worktrees when tasks can proceed independently.
-
-- Feature build
-- Bug investigation
-- PR review
-- CI fix
-- Documentation update
-
-Do not split tightly-coupled edits across agents unless ownership is clear.
-
-::right::
-
-```mermaid
-flowchart TD
-  T["Backlog item"] --> Q{"Independent?"}
-  Q -->|Yes| W["New worktree"]
-  Q -->|No| S["Same worktree or human coordination"]
-  W --> A["Assign one agent"]
-  A --> R["Review branch diff"]
-```
-
----
-
-# Mental model for colleagues
-
-Think of a worktree as a disposable desk.
-
-- Put one task on the desk
-- Give one agent that desk
-- Keep the main desk clean
-- Throw the desk away when the task is done
-
-The branch remains in git. The temporary filesystem does not need to live forever.
+- Is this branch scoped to one task?
+- Are generated files intentional?
+- Did the agent run the right tests?
+- Is anything missing because another worktree had local-only context?
 
 ---
 
 # Common mistakes
 
-- Starting the agent in the wrong folder
-- Reusing one worktree for unrelated tasks
-- Registering a parent directory with many worktrees
-- Forgetting to rebuild indexes after branch switches
-- Removing a worktree before pushing useful commits
-- Assuming local dependencies are shared across worktrees
+- Starting Codex in the original checkout by accident
+- Creating several unrelated changes in one worktree
+- Registering a directory that contains many worktrees
+- Forgetting to rebuild the index after a branch switch
+- Deleting a worktree before pushing useful commits
+- Assuming `node_modules`, build output, or local env files are shared
+
+Most mistakes come from forgetting that each worktree is its own repo root.
 
 ---
 
-# Recommended team defaults
+# Recommended team agreement
 
-- Use `codex-wt-add` and `codex-wt-rm`, not raw `git worktree` commands
+For agent-assisted work:
+
+- Use a worktree for every non-trivial task
+- Use `codex-wt-add` and `codex-wt-rm`
 - Keep worktrees outside the main repo folder
-- One branch per task
-- One agent per worktree
-- Push early when work becomes valuable
-- Delete worktrees aggressively after merge
+- Start Codex from inside the worktree
+- Push valuable work before cleanup
+- Remove stale worktrees weekly
+
+This is small process. It buys a lot of clarity.
 
 ---
 
-# Quick start checklist
+# Five-minute demo
 
 ```bash
-# 1. Create isolated workspace
+# Create a task workspace
 codex-wt-add ../project-docs-worktrees
 
-# 2. Enter it
+# Move into the isolated repo root
 cd ../project-docs-worktrees
 
-# 3. Index it for review tools
+# Prepare review tooling for this exact folder
 code-review-graph build --repo "$PWD"
 code-review-graph daemon add "$PWD" --alias "$(basename "$PWD")"
 
-# 4. Start agent
+# Start the agent
 codex
-
-# 5. Clean up later
-codex-wt-rm ../project-docs-worktrees
 ```
 
+Then show `git worktree list`, `git status`, and cleanup.
+
 ---
-layout: center
+
+# When not to use a new worktree
+
+Do not create one for every tiny action.
+
+Probably unnecessary:
+
+- Fixing a typo
+- Reading code only
+- Running one command
+- Continuing the exact same task in the same branch
+
+Use worktrees when isolation, parallelism, or disposable review has value.
+
 ---
 
 # Takeaway
 
-Worktrees turn AI-assisted development from "many agents in one room" into "one task per room."
+Worktrees make agent work easier to trust.
 
-Less collision. Better review. Faster parallel work.
+They give every task a clear home:
+
+- The folder shows the scope
+- The branch carries the change
+- The agent has stable context
+- The review starts from a clean boundary
+
+One task. One worktree. One agent.
 
