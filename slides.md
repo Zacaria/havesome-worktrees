@@ -19,6 +19,10 @@ How we keep agent work isolated, reviewable, and easy to clean up.
 20-minute team intro: what to know, what changes, how to start
 </div>
 
+<div class="mt-2 text-sm opacity-60">
+May 2026
+</div>
+
 ---
 
 # The problem we are solving
@@ -41,12 +45,13 @@ A git worktree is another working folder for the same repository.
 
 ```mermaid
 flowchart LR
-  R["Same git repository"] --> A["../app-auth-fix<br/>branch: auth-fix"]
-  R --> B["../app-cache-investigation<br/>branch: cache-investigation"]
-  R --> C["../app-pr-123-review<br/>branch: pr-123-review"]
+  R["Main repo"] --> W[".worktrees/"]
+  W --> A["auth-fix<br/>branch: auth-fix"]
+  W --> B["cache-investigation<br/>branch: cache-investigation"]
+  W --> C["pr-123-review<br/>branch: pr-123-review"]
 ```
 
-One repository. Multiple folders. One branch per folder.
+One repository. A `.worktrees/` folder. One task folder per branch.
 
 ---
 
@@ -67,19 +72,21 @@ Worktrees give each agent a stable folder.
 
 # What changes for us
 
-Before worktrees:
+My first attempt was with Codex CLI.
 
-- "My repo" is one folder
-- Switching branches is normal
-- Every task shares dependencies and build output
-- Parallel agent work feels risky
+It worked, but the context switching was painful:
 
-After worktrees:
+- Many terminal tabs
+- Similar folder names
+- Hard to see which task was still running
+- Easy to lose the "where am I?" thread
 
-- "My task" is one folder
-- Branch switching becomes rare
-- Each agent owns one isolated workspace
-- Cleanup is explicit
+The Codex GUI changes that experience:
+
+- Open a worktree folder directly
+- See work in progress
+- See completed work with a tick
+- Jump back into the right task with one click
 
 ---
 
@@ -97,8 +104,52 @@ This is the mental shift.
 The worktree becomes the unit of work, not the branch name alone.
 
 ---
+layout: two-cols
+---
+
+# The GUI makes it practical
+
+Worktrees are a Git feature. The useful change is the interface around them.
+
+- Each task has a visible folder
+- Each folder has visible state
+- Opening the right workspace is one click
+- Returning to past agent work is obvious
+
+That removes the friction that made CLI-only worktrees feel heavy.
+
+::right::
+
+<img src="/codex-open-worktree.png" class="rounded shadow mt-8" />
+
+<div class="text-xs opacity-70 mt-3">
+Open the worktree folder directly from Codex.
+</div>
+
+---
+
+# Untracked files stop colliding
+
+This is one of the most practical benefits.
+
+Each worktree can have its own untracked scratch files:
+
+```text
+HANDOFF.md
+PR_DESCRIPTION.md
+TEST_SCENARIO.md
+TEST_REPORT.md
+```
+
+They can be generated, edited, and thrown away per task.
+
+The main checkout stays clean. Other worktrees do not see the noise.
+
+---
 
 # Basic lifecycle
+
+<div class="max-h-[360px] overflow-hidden text-sm">
 
 ```mermaid
 sequenceDiagram
@@ -107,67 +158,67 @@ sequenceDiagram
   participant A as Codex
   participant G as GitHub
 
-  H->>W: Create isolated folder
-  H->>A: Start agent inside it
-  A->>W: Edit, test, commit
-  A->>G: Push branch / PR
-  H->>W: Review exact diff
-  H->>W: Remove folder when done
+  H->>W: Create folder
+  H->>A: Start agent
+  A->>W: Edit and test
+  A->>G: Push / PR
+  H->>W: Review
+  H->>W: Clean up
 ```
+
+</div>
 
 The lifecycle is boring on purpose.
 
 ---
 
-# Start with the wrappers
+# How we start
 
-Create:
+I do not start by creating a worktree.
 
-```bash
-codex-wt-add ../project-task-name [ref]
-```
+First, I explore the problem in the current context.
 
-Enter:
+That can be a discussion, code reading, or an OpenSpec exploration.
 
-```bash
-cd ../project-task-name
-```
+When the direction is clear, I ask the agent to:
 
-Remove:
+- Create a new worktree
+- Put a `HANDOFF` file there from the current context
+- Make the handoff rich enough to continue without losing the thread
 
-```bash
-codex-wt-rm ../project-task-name
-```
-
-Prefer these wrappers over raw `git worktree` commands for Codex-managed worktrees.
+Then I open that worktree folder in Codex.
 
 ---
 
-# First commands inside a worktree
+# Inside the new worktree
 
-```bash
-code-review-graph build --repo "$PWD"
-code-review-graph daemon add "$PWD" --alias "$(basename "$PWD")"
-codex
-```
+Once the folder is open in Codex:
 
-Rules:
+- Treat it as the only workspace for that task
+- Tell the agent the goal and expected scope
+- Let the agent work, test, and report from there
+- Keep other tasks in other worktrees
 
-- Run these from the worktree root
-- Build a separate index for each worktree
-- Register the worktree itself, not the parent folder
+The folder is the boundary.
+
+---
+
+# Dependencies are the practical wrinkle
+
+Worktrees duplicate the repo files, but dependency folders can be expensive.
+
+My rule:
+
+- If the feature does not change dependencies, reuse the main `node_modules` with a symbolic link
+- If dependency files changed, install dependencies inside that worktree
+
+This keeps common worktrees fast without hiding real dependency changes.
 
 ---
 
 # Branch switches are now exceptional
 
-If you switch branches inside a worktree:
-
-```bash
-code-review-graph build --repo "$PWD"
-```
-
-But the better habit is simpler:
+The better habit is simple:
 
 - New task means new worktree
 - Different branch means different folder
@@ -177,25 +228,20 @@ But the better habit is simpler:
 
 # Naming matters
 
-Good worktree names make ownership obvious:
+My convention is simple:
+
+The worktree folder has the same name as the branch.
 
 ```text
-../api-cache-refresh
-../api-pr-842-review
-../web-login-timeout
-../docs-worktrees-talk
+branch:   cache-refresh-topic
+folder:   cache-refresh-topic
 ```
 
-Weak names create confusion:
+But this is only a convention.
 
-```text
-../tmp
-../agent1
-../test
-../new-branch
-```
+The branch is not tied to the worktree name. You can still change branch inside a worktree without friction.
 
-Name the folder for the task, not for the tool.
+Same name by default. Flexibility when needed.
 
 ---
 
@@ -230,13 +276,7 @@ Isolation prevents accidental collisions. It does not resolve product or archite
 
 ---
 
-# Review from the worktree root
-
-```bash
-git status --short --branch
-git diff --stat origin/main...HEAD
-code-review-graph detect-changes --repo "$PWD" --base origin/main
-```
+# Review the worktree, not your memory
 
 Review questions:
 
@@ -245,14 +285,15 @@ Review questions:
 - Did the agent run the right tests?
 - Is anything missing because another worktree had local-only context?
 
+The point is to review the change from the folder where the agent actually worked.
+
 ---
 
 # Common mistakes
 
 - Starting Codex in the original checkout by accident
 - Creating several unrelated changes in one worktree
-- Registering a directory that contains many worktrees
-- Forgetting to rebuild the index after a branch switch
+- Forgetting which branch a worktree is on
 - Deleting a worktree before pushing useful commits
 - Assuming `node_modules`, build output, or local env files are shared
 
@@ -265,7 +306,6 @@ Most mistakes come from forgetting that each worktree is its own repo root.
 For agent-assisted work:
 
 - Use a worktree for every non-trivial task
-- Use `codex-wt-add` and `codex-wt-rm`
 - Keep worktrees outside the main repo folder
 - Start Codex from inside the worktree
 - Push valuable work before cleanup
@@ -277,22 +317,15 @@ This is small process. It buys a lot of clarity.
 
 # Five-minute demo
 
-```bash
-# Create a task workspace
-codex-wt-add ../project-docs-worktrees
+Demo path:
 
-# Move into the isolated repo root
-cd ../project-docs-worktrees
+- Ask the agent to start a new worktree for a small task
+- Open the new worktree folder in Codex
+- Show that the task now has its own visible workspace
+- Let the agent make a tiny change
+- Return to the original workspace and show it stayed clean
 
-# Prepare review tooling for this exact folder
-code-review-graph build --repo "$PWD"
-code-review-graph daemon add "$PWD" --alias "$(basename "$PWD")"
-
-# Start the agent
-codex
-```
-
-Then show `git worktree list`, `git status`, and cleanup.
+The demo is about workflow, not command syntax.
 
 ---
 
@@ -324,3 +357,14 @@ They give every task a clear home:
 
 One task. One worktree. One agent.
 
+---
+layout: center
+---
+
+# Thank you
+
+Questions?
+
+<div class="mt-10 text-xl opacity-75">
+One task. One worktree. One agent.
+</div>
